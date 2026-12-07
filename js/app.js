@@ -44,6 +44,7 @@ function begin(role) {
     cb: {
       onHit: (s, x, y) => { sfx.hit(s); renderer.hitFx(x, y, s, flip); },
       onWall: (s) => sfx.wall(s),
+      onLocalHit: () => netTick(true),
       onGoal: (i) => { onGoal(i); if (mode === 'mp') mp.gameUpdate({ s1: game.score[0], s2: game.score[1] }); },
       onOver: (w) => {
         if (mode === 'mp') mp.gameUpdate({ status: 'over', winner: w, s1: game.score[0], s2: game.score[1] });
@@ -133,7 +134,7 @@ const handlers = {
   onNet(up) { netDown = !up; ui.conn(up ? 'online' : 'offline'); if (mode === 'mp') { ui.players(up, mp.oppPresent); refreshBanner(); } },
   onPresence,
   onGame,
-  onOppPacket(p) { game?.onOpponentPacket(p); },
+  onOppPacket(p) { if (game?.onOpponentPacket(p)) netTick(true); },
   onOpponentJoined() { if (mode === 'waiting') $('waitHint').textContent = 'Opponent found. Starting the match…'; },
   onClosed() {
     if (mode === 'lobby') return;
@@ -155,17 +156,18 @@ function frame(t) {
   } else lastCount = -1;
 }
 // Networking runs on its own timer, independent of rendering. Only changed state is sent (plus a slow heartbeat).
-function netTick() {
+function netTick(force = false) {
   if (mode !== 'mp' || !game || !mp.roomId) return;
   const now = performance.now(), hb = now - lastSentAt > C.HEARTBEAT_MS;
   if (game.role === 'host') {
     const p = game.hostPacket(), key = `${p.x}|${p.y}|${p.ax}|${p.ay}|${p.ph}|${p.cd}`;
-    if (key === lastKey && !hb) return;
+    if (key === lastKey && !hb && !force) return;
     p.s = ++hseq; p.t = Date.now(); lastKey = key; lastSentAt = now; mp.sendHost(p);
   } else {
-    const s = game.localSample(), key = `${s.x}|${s.y}`;
-    if (key === lastKey && !hb) return;
-    lastKey = key; lastSentAt = now; mp.sendGuest({ s: ++gseq, t: Date.now(), x: s.x, y: s.y });
+    const s = game.localSample(), hit = game.takeHit(), key = `${s.x}|${s.y}`;
+    if (key === lastKey && !hb && !hit) return;
+    lastKey = key; lastSentAt = now;
+    mp.sendGuest({ s: ++gseq, t: Date.now(), x: s.x, y: s.y, ...hit });
   }
 }
 
@@ -232,7 +234,7 @@ function wire() {
 // ---- boot ----------------------------------------------------------------------
 async function boot() {
   wire(); ui.show('lobby');
-  requestAnimationFrame(frame); setInterval(netTick, 1000 / C.NET_RATE);
+  requestAnimationFrame(frame); setInterval(() => netTick(), 1000 / C.NET_RATE);
   if (!fb.configured) {
     ui.conn('setup');
     ['quickBtn', 'createBtn', 'joinBtn'].forEach((id) => { $(id).disabled = true; });

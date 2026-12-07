@@ -1,3 +1,5 @@
+// Paste your Firebase web app config below (Firebase console > Project settings > Your apps).
+// These values are public identifiers, not secrets. Access is controlled by database.rules.json.
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import { getAuth, signInAnonymously } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import {

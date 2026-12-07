@@ -57,12 +57,13 @@ function unpin(s, p) {
 }
 
 // One fixed step. ev collects events: hit/wall strengths, goal = index of the scoring player (or -1).
-export function stepPuck(s, paddles, dt, mul, ev) {
+export function stepPuck(s, paddles, dt, mul, ev, skip = -1) {
   const f = Math.exp(-C.FRICTION * dt);
   s.vx *= f; s.vy *= f;
   s.x += s.vx * dt; s.y += s.vy * dt;
   wallCollide(s, ev);
   for (let i = 0; i < 2; i++) {
+    if (i === skip) continue;
     const p = paddles[i], dx = s.x - p.x, dy = s.y - p.y, min = s.r + p.r, d2 = dx * dx + dy * dy;
     if (d2 >= min * min) continue;
     const d = Math.sqrt(d2);

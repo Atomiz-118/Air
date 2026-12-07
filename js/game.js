@@ -41,6 +41,7 @@ export class Game {
     this.lastScorer = 0; this.winner = -1; this.paused = false;
     this.acc = 0; this.ev = { hit: 0, hitIdx: -1, wall: 0, goal: -1 };
     this.buf = new SampleBuffer(); this.remoteSeq = -1; this.snap = null; this.lockUntil = 0;
+    this.hid = Date.now(); this.pendingHit = null; this.lastHid = -1; this.ignoreOpp = 0;
     this.resetPuck(0);
   }
 
@@ -62,15 +63,39 @@ export class Game {
     const p = this.puck, a = this.paddles[0];
     return { x: r1(p.x), y: r1(p.y), vx: r1(p.vx), vy: r1(p.vy), ax: r1(a.x), ay: r1(a.y), ph: this.phase, cd: r1(Math.max(0, this.timer)) };
   }
+  takeHit() { const h = this.pendingHit; this.pendingHit = null; return h; }
+
+  // Host: the guest reports its own paddle hits so the shot takes effect right away instead of
+  // waiting for the delayed paddle position. The report is checked against the real puck and paddle.
+  applyGuestHit(pk) {
+    const p = this.puck, g = this.paddles[1];
+    if (this.phase !== PH.PLAY) return false;
+    const dx = pk.hx - p.x, dy = pk.hy - p.y;
+    if (dx * dx + dy * dy > 170 * 170) return false;
+    const gx = pk.hx - pk.x, gy = pk.hy - pk.y, reach = p.r + g.r + 45;
+    if (gx * gx + gy * gy > reach * reach) return false;
+    const max = C.MAX_PUCK_SPEED * this.mul, sp = Math.hypot(pk.hvx, pk.hvy), k = sp > max ? max / sp : 1;
+    p.vx = pk.hvx * k; p.vy = pk.hvy * k;
+    p.x = P.clamp(pk.hx + p.vx * C.LATENCY_COMP_S, p.r, C.W - p.r); p.y = pk.hy + p.vy * C.LATENCY_COMP_S;
+    this.ignoreOpp = 0.15; // the delayed guest paddle must not hit the puck a second time
+    this.cb.onHit?.(sp, p.x, p.y);
+    return true;
+  }
+
   onOpponentPacket(pk) {
-    if (pk.s <= this.remoteSeq) return; // outdated or duplicate
+    if (pk.s <= this.remoteSeq) return false; // outdated or duplicate
     this.remoteSeq = pk.s;
-    if (this.role === 'host') { this.buf.push(pk.x, pk.y); return; }
+    if (this.role === 'host') {
+      this.buf.push(pk.x, pk.y);
+      if (pk.hid > this.lastHid) { this.lastHid = pk.hid; return this.applyGuestHit(pk); }
+      return false;
+    }
     this.buf.push(pk.ax, pk.ay);
     const prev = this.phase;
     this.phase = pk.ph; this.timer = pk.cd ?? 0;
     this.snap = { x: pk.x, y: pk.y, vx: pk.vx, vy: pk.vy, rt: performance.now() };
     if (pk.ph !== PH.PLAY || prev !== PH.PLAY) { const p = this.puck; p.x = pk.x; p.y = pk.y; p.vx = pk.vx; p.vy = pk.vy; }
+    return false;
   }
 
   // ---- simulation --------------------------------------------------------
@@ -96,7 +121,8 @@ export class Game {
       if (this.timer <= 0) { this.phase = PH.PLAY; this.timer = 0; }
     } else if (this.phase === PH.PLAY) {
       const ev = this.ev; ev.hit = 0; ev.hitIdx = -1; ev.wall = 0; ev.goal = -1;
-      P.stepPuck(this.puck, this.paddles, dt, this.mul, ev);
+      const skip = this.ignoreOpp > 0 ? 1 : -1; this.ignoreOpp -= dt;
+      P.stepPuck(this.puck, this.paddles, dt, this.mul, ev, skip);
       this.emit(ev);
       if (ev.goal >= 0) this.scored(ev.goal);
     } else if (this.phase === PH.GOAL) {
@@ -122,7 +148,11 @@ export class Game {
     this.emit(ev);
     if (ev.goal >= 0) { p.vx = p.vy = 0; p.y = ev.goal === 0 ? -p.r : C.H + p.r; } // the host decides goals
     const now = performance.now();
-    if (ev.hitIdx === this.me && ev.hit > 30) this.lockUntil = now + C.HIT_LOCK_MS;
+    if (ev.hitIdx === this.me && ev.hit > 30) {
+      this.lockUntil = now + C.HIT_LOCK_MS;
+      this.pendingHit = { hx: r1(p.x), hy: r1(p.y), hvx: r1(p.vx), hvy: r1(p.vy), hid: ++this.hid };
+      this.cb.onLocalHit?.();
+    }
     const sn = this.snap, age = Math.min((now - sn.rt) / 1000 + C.LATENCY_COMP_S, 0.25);
     const tx = P.clamp(sn.x + sn.vx * age, p.r, C.W - p.r), ty = sn.y + sn.vy * age;
     const dx = tx - p.x, dy = ty - p.y, locked = now < this.lockUntil;

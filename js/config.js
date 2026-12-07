@@ -17,8 +17,8 @@ export const CONFIG = {
   INTERP_DELAY_MS: 50,           // remote paddle render delay (about 1.5 packets)
   PUCK_BLEND: 12,                // guest puck correction speed (1/s)
   PUCK_SNAP_DIST: 70,            // snap instead of blend above this error
-  LATENCY_COMP_S: 0.08,          // one-way latency guess for puck extrapolation
-  HIT_LOCK_MS: 200,              // guest ignores corrections briefly after hitting the puck
+  LATENCY_COMP_S: 0.06,          // one-way latency guess for puck extrapolation
+  HIT_LOCK_MS: 350,              // guest ignores corrections briefly after hitting the puck
   GRACE_MS: 20000,               // how long to wait for a disconnected opponent
   QUEUE_TTL_MS: 45000, QUEUE_REFRESH_MS: 15000,
 };
