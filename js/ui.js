@@ -13,7 +13,7 @@ export const ui = {
   },
   conn(state) { // 'online' | 'offline' | 'setup' | 'connecting'
     $('conn').dataset.s = state;
-    $('connText').textContent = { online: 'Connected', offline: 'Offline', setup: 'Firebase not set up', connecting: 'Connecting…' }[state];
+    $('connText').textContent = { online: 'Firebase connected', offline: 'Firebase offline', setup: 'Firebase not set up', connecting: 'Connecting to Firebase…' }[state];
   },
   busy(on) { document.querySelectorAll('#lobby .btn').forEach((b) => { b.disabled = on; }); },
   resume(show) { $('resume').hidden = !show; },

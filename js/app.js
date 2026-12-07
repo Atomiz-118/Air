@@ -1,6 +1,5 @@
 import { CONFIG as C } from './config.js';
-import * as fb from './firebase.js';
-import { Multiplayer } from './multiplayer.js';
+import { Direct } from './p2p.js';
 import { Game, PH } from './game.js';
 import { Renderer } from './renderer.js';
 import { Controls } from './controls.js';
@@ -136,7 +135,7 @@ function onPresence() {
   oppDown ? startGrace() : clearGrace();
 }
 const handlers = {
-  onNet(up) { netDown = !up; ui.conn(up ? 'online' : 'offline'); if (mode === 'mp') { ui.players(up, mp.oppPresent); refreshBanner(); } },
+  onNet(up) { netDown = !up; if (mp === fbMp) ui.conn(up ? 'online' : 'offline'); if (mode === 'mp') { ui.players(up, mp.oppPresent); refreshBanner(); } },
   onPresence,
   onGame,
   onOppPacket(p) { stats?.onPacket(p, performance.now()); if (game?.onOpponentPacket(p)) netTick(true); },
@@ -185,37 +184,103 @@ function adaptTick(now) {
   ui.ping(stats.rtt, debug ? `j${stats.jitter | 0} i${game.interp | 0} l${game.lockMs | 0}` : '');
 }
 
+// ---- online backends -------------------------------------------------------
+// Firebase loads lazily, so Direct mode and practice work even where Firebase's servers are unreachable.
+let fb = null, fbMp = null, fbPromise = null, direct = null;
+const friendly = (e) => /Failed to fetch|dynamically imported|NetworkError|network|timed out/i.test(String(e?.message || e))
+  ? 'Firebase is not reachable from this network (it may need a VPN). Direct match and practice still work.'
+  : (e?.message || 'Could not connect to Firebase.');
+
+function loadFirebase() {
+  fbPromise ||= (async () => {
+    fb = await import('./firebase.js');
+    const { Multiplayer } = await import('./multiplayer.js');
+    if (!fb.configured) throw new Error('Firebase is not set up. Add your config in js/firebase.js.');
+    const uid = await fb.connect();
+    fbMp = new Multiplayer(uid, handlers); fbMp.sim = sim;
+    let up = false, everUp = false;
+    fb.onValue(fb.R('.info/connected'), (s) => { up = s.val() === true; everUp ||= up; ui.conn(up ? 'online' : everUp ? 'offline' : 'connecting'); });
+    setTimeout(() => { if (!up) ui.toast('The realtime connection is slow or blocked. Try adding ?ws=0 to the address, or use Direct match.', 8000); }, 8000);
+    return fbMp;
+  })();
+  fbPromise.catch(() => { fbPromise = null; ui.conn('offline'); });
+  return fbPromise;
+}
+async function useFirebase() {
+  try {
+    mp = await Promise.race([loadFirebase(), new Promise((_, rej) => setTimeout(() => rej(new Error('timed out')), 12000))]);
+  } catch (e) { throw new Error(friendly(e)); }
+}
+
 // ---- lobby actions -----------------------------------------------------------
 async function guarded(fn) {
   ui.busy(true);
-  try { await fn(); } catch (e) { console.error(e); ui.toast(e.message || 'Something went wrong.'); ui.show('lobby'); mode = 'lobby'; }
+  try { await fn(); } catch (e) { console.error(e); ui.toast(e.message || 'Something went wrong.', 5000); ui.show('lobby'); mode = 'lobby'; }
   finally { ui.busy(false); }
 }
 const quick = () => guarded(async () => {
-  resetNode(); const r = await mp.quickMatch(1); mode = 'waiting';
+  await useFirebase(); resetNode(); const r = await mp.quickMatch(1); mode = 'waiting';
   ui.waiting(r.status === 'joined'
     ? { title: 'Opponent found', hint: 'Starting the match…' }
     : { title: 'Looking for an opponent', hint: 'The match starts as soon as someone joins.' });
 });
 const create = () => guarded(async () => {
-  resetNode(); const code = await mp.createRoom({ isPrivate: true, speed: C.SPEEDS[opts.speed] }); mode = 'waiting';
+  await useFirebase(); resetNode(); const code = await mp.createRoom({ isPrivate: true, speed: C.SPEEDS[opts.speed] }); mode = 'waiting';
   ui.waiting({ title: 'Waiting for a friend', hint: 'Share the code or the link. The match starts when they join.', code });
 });
 const join = () => guarded(async () => {
-  resetNode(); await mp.joinRoom($('codeInput').value); mode = 'waiting';
+  await useFirebase(); resetNode(); await mp.joinRoom($('codeInput').value); mode = 'waiting';
   ui.waiting({ title: 'Joining room', hint: 'Starting the match…' });
 });
 const practice = () => { resetNode(); begin('solo'); };
 async function doResume() {
-  if (!pendingResume) return;
-  resetNode(); mode = 'waiting'; ui.resume(false);
+  if (!pendingResume || !fbMp) return;
+  resetNode(); mp = fbMp; mode = 'waiting'; ui.resume(false);
   ui.waiting({ title: 'Reconnecting', hint: 'Rejoining your match…', code: pendingResume.waiting ? pendingResume.id : '' });
   mp.resume(pendingResume); pendingResume = null;
 }
 
+// ---- direct (WebRTC) mode ---------------------------------------------------
+const dirStatus = (t) => { $('dirStatus').textContent = t; };
+function setTab(t) {
+  document.querySelectorAll('#dirTabs button').forEach((b) => b.classList.toggle('on', b.dataset.t === t));
+  $('dirHost').hidden = t !== 'host'; $('dirJoin').hidden = t !== 'join';
+}
+function openDirect() {
+  direct?.close(); resetNode();
+  direct = new Direct(handlers); direct.sim = sim; direct.onStatus = dirStatus; mp = direct; mode = 'waiting';
+  ['dhInvite', 'dhReply', 'djInvite', 'djReply'].forEach((id) => { $(id).value = ''; });
+  dirStatus(''); setTab('host'); ui.show('direct');
+}
+async function dirStep(fn) {
+  try { await fn(); } catch (e) { console.error(e); dirStatus(e.message || 'Something went wrong.'); }
+}
+async function copyField(id) {
+  const el = $(id); if (!el.value) return;
+  try { await navigator.clipboard.writeText(el.value); ui.toast('Copied.'); } catch { el.select(); ui.toast('Press Ctrl+C to copy.'); }
+}
+function wireDirect() {
+  $('directBtn').onclick = openDirect;
+  $('dirBack').onclick = leaveToLobby;
+  $('dirTabs').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setTab(b.dataset.t); });
+  $('dhCreate').onclick = () => dirStep(async () => {
+    dirStatus('Gathering network info… (a few seconds)');
+    $('dhInvite').value = await direct.createInvite(C.SPEEDS[opts.speed]);
+    dirStatus('Send this invite code to your friend, then paste their reply below.');
+  });
+  $('dhConnect').onclick = () => dirStep(() => direct.acceptReply($('dhReply').value));
+  $('djCreate').onclick = () => dirStep(async () => {
+    dirStatus('Reading the invite… (a few seconds)');
+    $('djReply').value = await direct.createReply($('djInvite').value);
+    dirStatus('Send this reply code back to the host. The match starts by itself.');
+  });
+  $('dhCopy').onclick = () => copyField('dhInvite');
+  $('djCopy').onclick = () => copyField('djReply');
+}
+
 function wire() {
   document.addEventListener('pointerdown', () => sfx.unlock(), { once: true });
-  document.querySelectorAll('.seg').forEach((seg) => seg.addEventListener('click', (e) => {
+  document.querySelectorAll('#lobby .seg').forEach((seg) => seg.addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b) return;
     seg.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); opts[seg.dataset.key] = b.dataset.v;
   }));
@@ -223,7 +288,7 @@ function wire() {
   $('joinForm').onsubmit = (e) => { e.preventDefault(); join(); };
   $('codeInput').oninput = (e) => { e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''); };
   $('resumeBtn').onclick = doResume;
-  $('dropBtn').onclick = async () => { pendingResume = null; ui.resume(false); mp.forget(); };
+  $('dropBtn').onclick = () => { pendingResume = null; ui.resume(false); fbMp?.forget(); };
   $('cancelBtn').onclick = leaveToLobby;
   $('lobbyBtn').onclick = leaveToLobby;
   $('leaveBtn').onclick = () => {
@@ -246,29 +311,16 @@ function wire() {
 }
 
 // ---- boot ----------------------------------------------------------------------
-async function boot() {
-  wire(); ui.show('lobby');
+function boot() {
+  wire(); wireDirect(); ui.show('lobby'); ui.conn('connecting');
   requestAnimationFrame(frame); setInterval(() => netTick(), 1000 / C.NET_RATE);
-  if (!fb.configured) {
-    ui.conn('setup');
-    ['quickBtn', 'createBtn', 'joinBtn'].forEach((id) => { $(id).disabled = true; });
-    ui.toast('Add your Firebase config in js/firebase.js to enable online play. Practice works now.', 7000);
-    return;
-  }
-  ui.conn('connecting');
-  try {
-    const uid = await fb.connect();
-    mp = new Multiplayer(uid, handlers); mp.sim = sim;
-    let up = false, everUp = false;
-    fb.onValue(fb.R('.info/connected'), (s) => { up = s.val() === true; everUp ||= up; ui.conn(up ? 'online' : everUp ? 'offline' : 'connecting'); });
-    setTimeout(() => { if (!up) ui.toast('The realtime connection is slow or blocked. Try adding ?ws=0 to the address.', 8000); }, 8000);
-    pendingResume = await mp.peekResume(); if (pendingResume) ui.resume(true);
+  loadFirebase().then(async (m) => {
+    pendingResume = await m.peekResume(); if (pendingResume) ui.resume(true);
     const room = params.get('room');
     if (room) { $('codeInput').value = room.toUpperCase().slice(0, 6); join(); }
-  } catch (e) {
-    console.error(e); ui.conn('offline');
-    ['quickBtn', 'createBtn', 'joinBtn'].forEach((id) => { $(id).disabled = true; });
-    ui.toast('Could not connect. Check js/firebase.js and that Anonymous sign-in is enabled.', 7000);
-  }
+  }).catch((e) => {
+    console.warn(e); ui.conn('offline');
+    ui.toast(friendly(e), 8000);
+  });
 }
 boot();

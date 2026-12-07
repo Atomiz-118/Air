@@ -8,7 +8,7 @@
 <link rel="icon" href="assets/images/favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Audiowide&family=Chakra+Petch:wght@500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Audiowide&family=Chakra+Petch:wght@500;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <link rel="stylesheet" href="css/style.css">
 <link rel="stylesheet" href="css/game.css">
 <link rel="stylesheet" href="css/responsive.css">
@@ -36,6 +36,7 @@
           <input id="codeInput" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Room code" aria-label="Room code" inputmode="text">
           <button id="joinBtn" class="btn" type="submit">Join</button>
         </form>
+        <button id="directBtn" class="btn big">Direct match (no VPN)</button>
         <div class="rule"></div>
         <div class="row between"><span>Puck speed</span>
           <div class="seg" data-key="speed"><button data-v="slow">Slow</button><button data-v="normal" class="on">Normal</button><button data-v="fast">Fast</button></div></div>
@@ -54,6 +55,27 @@
       <div class="pulse" aria-hidden="true"></div>
       <p id="waitHint" class="sub"></p>
       <button id="cancelBtn" class="btn ghost">Cancel</button>
+    </section>
+
+    <section id="direct" class="screen">
+      <p class="wait-title">Direct match</p>
+      <p class="sub">No VPN and no server. You and your friend swap two short codes, for example in Telegram.</p>
+      <div class="seg" id="dirTabs"><button data-t="host" class="on">I create the game</button><button data-t="join">I join a game</button></div>
+      <div id="dirHost" class="stack">
+        <button id="dhCreate" class="btn primary">1. Create invite code</button>
+        <textarea id="dhInvite" readonly rows="3" placeholder="Your invite code appears here" aria-label="Invite code"></textarea>
+        <button id="dhCopy" class="btn">Copy invite code</button>
+        <textarea id="dhReply" rows="3" placeholder="2. Paste your friend's reply code here" aria-label="Reply code from your friend"></textarea>
+        <button id="dhConnect" class="btn primary">3. Connect</button>
+      </div>
+      <div id="dirJoin" class="stack" hidden>
+        <textarea id="djInvite" rows="3" placeholder="1. Paste the invite code from the host" aria-label="Invite code from the host"></textarea>
+        <button id="djCreate" class="btn primary">2. Create reply code</button>
+        <textarea id="djReply" readonly rows="3" placeholder="Your reply code appears here" aria-label="Reply code"></textarea>
+        <button id="djCopy" class="btn">Copy reply code</button>
+      </div>
+      <p id="dirStatus" class="sub" role="status"></p>
+      <button id="dirBack" class="btn ghost">Back</button>
     </section>
 
     <section id="game" class="screen">

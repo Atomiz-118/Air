@@ -29,6 +29,27 @@ First to 7 goals wins.
 Run locally with any static server (ES modules need http, not file://): `python3 -m http.server 8000`, then open `http://localhost:8000`.
 Add `localhost` to Firebase authorized domains (it is there by default).
 
+## Direct match (WebRTC, no Firebase and no VPN)
+
+The lobby has a **Direct match** button. The two browsers connect straight to each other over a WebRTC data channel, so movement
+never goes through a Firebase server. That usually gives a much lower ping, and it works where Firebase's servers are blocked.
+Firebase itself is loaded lazily, so practice and Direct match keep working when it is unreachable.
+
+Without a signaling server the two players swap two short codes by hand (Telegram, WhatsApp, anything):
+
+1. Host: **I create the game** > *Create invite code* > send the code to the friend.
+2. Friend: **I join a game** > paste the invite > *Create reply code* > send the reply back.
+3. Host: paste the reply > *Connect*. The match starts by itself.
+
+Notes:
+- Movement uses an unordered, no-retransmit channel (an old position is worthless); score and rematch use a reliable channel.
+- Connecting needs a STUN server to learn each side's public address. `js/p2p.js` lists three (Google, Cloudflare, Twilio);
+  edit the `ICE` array if none of them is reachable from your network. On the same Wi-Fi it works even without STUN.
+- Some networks cannot form a direct link (strict NAT, many mobile-data carriers, some VPNs). The game then says it could not connect.
+  The only fix for that is a relay (TURN) server, which needs a server to run.
+- There is no reconnect in Direct mode: if the link drops, start a new game.
+- The ping pill and the automatic tuning work the same in both modes.
+
 ## 3. How the networking works
 
 - **Authority**: the room creator is the host and simulates the puck, collisions, goals and score. The guest never decides a goal.
@@ -41,7 +62,7 @@ Add `localhost` to Firebase authorized domains (it is there by default).
   Each packet has a sequence number; older ones are dropped.
 - **Layout** (`rooms/{code}`): `meta` (host, guest, speed), `presence`, `game` (status, score, rematch flags, written by the host),
   `h` (host packet), `g` (guest packet). Each client listens only to its opponent's packet node plus `meta`, `presence` and `game`.
-- **Matchmaking**: Quick match reads a small `queue` once, joins the oldest waiting room, or opens one and waits. A seat is claimed with a
+- **Matchmaking** (Firebase mode): Quick match reads a small `queue` once, joins the oldest waiting room, or opens one and waits. A seat is claimed with a
   rule-guarded write to `meta/guest`, so a room can never hold more than two players. If two players open rooms at the same moment,
   the newer one joins the older one.
 - **Disconnects**: `onDisconnect` flips presence to false. The match pauses for 20 s (`GRACE_MS`) while the opponent is away; if they
