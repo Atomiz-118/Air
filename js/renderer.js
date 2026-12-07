@@ -55,7 +55,7 @@ export class Renderer {
   resize() {
     const box = this.cv.parentElement.getBoundingClientRect();
     const w = Math.max(160, Math.floor(box.width)), h = Math.max(160, Math.floor(box.height));
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     this.dpr = dpr; this.cw = w; this.ch = h;
     this.cv.width = Math.round(w * dpr); this.cv.height = Math.round(h * dpr);
     this.land = w > h * 1.1;
