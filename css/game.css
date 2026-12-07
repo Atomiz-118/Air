@@ -23,3 +23,7 @@
 #resTitle[data-won="0"] { color: var(--opp); text-shadow: 0 0 22px rgba(255,61,110,.6); }
 .big-score { font: 700 54px/1 var(--f2); letter-spacing: .06em; }
 .panel .sub { margin: 0 auto; min-height: 1.4em; }
+
+.ping { font: 700 13px var(--f2); padding: 5px 10px; border-radius: 999px; background: rgba(13,18,41,.8); border: 1px solid var(--line); margin-left: auto; margin-right: 10px; }
+.ping[data-q="good"] { color: #3dff9a; } .ping[data-q="ok"] { color: #ffd04d; } .ping[data-q="bad"] { color: var(--opp); }
+.ping[hidden] { display: none; }

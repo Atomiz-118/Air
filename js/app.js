@@ -4,6 +4,7 @@ import { Multiplayer } from './multiplayer.js';
 import { Game, PH } from './game.js';
 import { Renderer } from './renderer.js';
 import { Controls } from './controls.js';
+import { NetStats } from './netstats.js';
 import { sfx } from './audio.js';
 import { ui } from './ui.js';
 
@@ -13,12 +14,15 @@ const pnum = (k, lo, hi) => { const v = parseFloat(params.get(k)); return v >= l
 C.NET_RATE = pnum('rate', 5, 60) ?? C.NET_RATE;                       // ?rate=25  packets per second
 const sim = { lag: pnum('lag', 0, 2000) ?? 0, loss: pnum('loss', 0, 90) ?? 0 }; // ?lag=150&loss=5  test conditions
 
+const adaptive = params.get('adapt') !== '0';   // ?adapt=0 turns automatic tuning off
+const debug = params.has('debug');             // ?debug=1 shows the tuned values next to the ping
 const opts = { speed: 'normal', ai: 'medium' };
 let mp = null, renderer = null, controls = null, game = null, pendingResume = null;
 let mode = 'lobby'; // lobby | waiting | mp | solo
 let flip = false, matchId = 0, matchOver = false, lastCount = -1;
 let resultTimer = null, graceTimer = null, netDown = false, oppDown = false;
 let nodeSeen = false, nodeExists = false;
+let stats = null, lastAdapt = 0;
 let hseq = Date.now(), gseq = Date.now(), lastKey = '', lastSentAt = 0;
 
 // ---- helpers ---------------------------------------------------------------
@@ -38,6 +42,7 @@ function begin(role) {
   endGame(); ensureRenderer();
   mode = role === 'solo' ? 'solo' : 'mp';
   matchOver = false; lastCount = -1; lastKey = ''; oppDown = false;
+  stats = role === 'solo' ? null : new NetStats(); ui.ping(null);
   const speed = role === 'solo' ? C.SPEEDS[opts.speed] : mp.speed;
   game = new Game({
     role, speed, ai: opts.ai,
@@ -134,7 +139,7 @@ const handlers = {
   onNet(up) { netDown = !up; ui.conn(up ? 'online' : 'offline'); if (mode === 'mp') { ui.players(up, mp.oppPresent); refreshBanner(); } },
   onPresence,
   onGame,
-  onOppPacket(p) { if (game?.onOpponentPacket(p)) netTick(true); },
+  onOppPacket(p) { stats?.onPacket(p, performance.now()); if (game?.onOpponentPacket(p)) netTick(true); },
   onOpponentJoined() { if (mode === 'waiting') $('waitHint').textContent = 'Opponent found. Starting the match…'; },
   onClosed() {
     if (mode === 'lobby') return;
@@ -159,16 +164,25 @@ function frame(t) {
 function netTick(force = false) {
   if (mode !== 'mp' || !game || !mp.roomId) return;
   const now = performance.now(), hb = now - lastSentAt > C.HEARTBEAT_MS;
+  adaptTick(now);
   if (game.role === 'host') {
     const p = game.hostPacket(), key = `${p.x}|${p.y}|${p.ax}|${p.ay}|${p.ph}|${p.cd}`;
     if (key === lastKey && !hb && !force) return;
-    p.s = ++hseq; p.t = Date.now(); lastKey = key; lastSentAt = now; mp.sendHost(p);
+    p.s = ++hseq; p.t = Date.now(); stats.stamp(p, now); lastKey = key; lastSentAt = now; mp.sendHost(p);
   } else {
     const s = game.localSample(), hit = game.takeHit(), key = `${s.x}|${s.y}`;
     if (key === lastKey && !hb && !hit) return;
     lastKey = key; lastSentAt = now;
-    mp.sendGuest({ s: ++gseq, t: Date.now(), x: s.x, y: s.y, ...hit });
+    const pkt = { s: ++gseq, t: Date.now(), x: s.x, y: s.y, ...hit };
+    stats.stamp(pkt, now); mp.sendGuest(pkt);
   }
+}
+
+function adaptTick(now) {
+  if (!stats || stats.rtt === null || now - lastAdapt < 500) return;
+  lastAdapt = now;
+  if (adaptive) game.tune(stats.rtt, stats.jitter);
+  ui.ping(stats.rtt, debug ? `j${stats.jitter | 0} i${game.interp | 0} l${game.lockMs | 0}` : '');
 }
 
 // ---- lobby actions -----------------------------------------------------------
@@ -244,7 +258,10 @@ async function boot() {
   ui.conn('connecting');
   try {
     const uid = await fb.connect();
-    mp = new Multiplayer(uid, handlers); mp.sim = sim; ui.conn('online');
+    mp = new Multiplayer(uid, handlers); mp.sim = sim;
+    let up = false, everUp = false;
+    fb.onValue(fb.R('.info/connected'), (s) => { up = s.val() === true; everUp ||= up; ui.conn(up ? 'online' : everUp ? 'offline' : 'connecting'); });
+    setTimeout(() => { if (!up) ui.toast('The realtime connection is slow or blocked. Try adding ?ws=0 to the address.', 8000); }, 8000);
     pendingResume = await mp.peekResume(); if (pendingResume) ui.resume(true);
     const room = params.get('room');
     if (room) { $('codeInput').value = room.toUpperCase().slice(0, 6); join(); }

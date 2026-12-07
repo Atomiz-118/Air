@@ -4,7 +4,7 @@ import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/fireba
 import { getAuth, signInAnonymously } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import {
   getDatabase, ref, set, get, update, remove, onValue, onDisconnect,
-  query, orderByChild, startAt, limitToFirst, serverTimestamp,
+  query, orderByChild, startAt, limitToFirst, serverTimestamp, forceWebSockets,
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js';
 
 export const firebaseConfig = {
@@ -21,7 +21,11 @@ export const configured = !/YOUR_/.test(firebaseConfig.apiKey + firebaseConfig.d
 export let db = null;
 let offset = 0;
 
+// WebSockets avoid the slow long-polling fallback. Add ?ws=0 to the URL if your network blocks them.
+export const wsForced = new URLSearchParams(location.search).get('ws') !== '0';
+
 export async function connect() {
+  if (wsForced) forceWebSockets();
   const app = initializeApp(firebaseConfig);
   db = getDatabase(app);
   const auth = getAuth(app);

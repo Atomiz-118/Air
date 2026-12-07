@@ -41,6 +41,7 @@ export class Game {
     this.lastScorer = 0; this.winner = -1; this.paused = false;
     this.acc = 0; this.ev = { hit: 0, hitIdx: -1, wall: 0, goal: -1 };
     this.buf = new SampleBuffer(); this.remoteSeq = -1; this.snap = null; this.lockUntil = 0;
+    this.interp = C.INTERP_DELAY_MS; this.comp = C.LATENCY_COMP_S; this.lockMs = C.HIT_LOCK_MS;
     this.hid = Date.now(); this.pendingHit = null; this.lastHid = -1; this.ignoreOpp = 0;
     this.resetPuck(0);
   }
@@ -63,6 +64,16 @@ export class Game {
     const p = this.puck, a = this.paddles[0];
     return { x: r1(p.x), y: r1(p.y), vx: r1(p.vx), vy: r1(p.vy), ax: r1(a.x), ay: r1(a.y), ph: this.phase, cd: r1(Math.max(0, this.timer)) };
   }
+  // Adapt timing to the measured connection: a bigger smoothing buffer when jittery, a larger
+  // look-ahead and correction lock when the round trip is long.
+  tune(rtt, jitter) {
+    const interval = 1000 / C.NET_RATE;
+    const wantInterp = P.clamp(interval * 1.1 + jitter * 2, 30, 150);
+    this.interp += (wantInterp - this.interp) * 0.15;
+    this.comp = P.clamp(rtt / 2000, 0.01, 0.25);
+    this.lockMs = P.clamp(rtt + interval + 60, 150, 600);
+  }
+
   takeHit() { const h = this.pendingHit; this.pendingHit = null; return h; }
 
   // Host: the guest reports its own paddle hits so the shot takes effect right away instead of
@@ -76,7 +87,7 @@ export class Game {
     if (gx * gx + gy * gy > reach * reach) return false;
     const max = C.MAX_PUCK_SPEED * this.mul, sp = Math.hypot(pk.hvx, pk.hvy), k = sp > max ? max / sp : 1;
     p.vx = pk.hvx * k; p.vy = pk.hvy * k;
-    p.x = P.clamp(pk.hx + p.vx * C.LATENCY_COMP_S, p.r, C.W - p.r); p.y = pk.hy + p.vy * C.LATENCY_COMP_S;
+    p.x = P.clamp(pk.hx + p.vx * this.comp, p.r, C.W - p.r); p.y = pk.hy + p.vy * this.comp;
     this.ignoreOpp = 0.15; // the delayed guest paddle must not hit the puck a second time
     this.cb.onHit?.(sp, p.x, p.y);
     return true;
@@ -109,7 +120,7 @@ export class Game {
     P.movePaddleToward(this.paddles[this.me], this.me, dt);
     if (this.role === 'solo') this.runAI(dt);
     else {
-      const s = this.buf.at(performance.now() - C.INTERP_DELAY_MS);
+      const s = this.buf.at(performance.now() - this.interp);
       if (s) P.placePaddle(this.paddles[this.opp], this.opp, s.x, s.y, dt);
     }
     if (this.role === 'guest') this.stepGuest(dt); else this.stepAuth(dt);
@@ -149,11 +160,11 @@ export class Game {
     if (ev.goal >= 0) { p.vx = p.vy = 0; p.y = ev.goal === 0 ? -p.r : C.H + p.r; } // the host decides goals
     const now = performance.now();
     if (ev.hitIdx === this.me && ev.hit > 30) {
-      this.lockUntil = now + C.HIT_LOCK_MS;
+      this.lockUntil = now + this.lockMs;
       this.pendingHit = { hx: r1(p.x), hy: r1(p.y), hvx: r1(p.vx), hvy: r1(p.vy), hid: ++this.hid };
       this.cb.onLocalHit?.();
     }
-    const sn = this.snap, age = Math.min((now - sn.rt) / 1000 + C.LATENCY_COMP_S, 0.25);
+    const sn = this.snap, age = Math.min((now - sn.rt) / 1000 + this.comp, 0.25);
     const tx = P.clamp(sn.x + sn.vx * age, p.r, C.W - p.r), ty = sn.y + sn.vy * age;
     const dx = tx - p.x, dy = ty - p.y, locked = now < this.lockUntil;
     const lim = C.PUCK_SNAP_DIST * (locked ? 2.5 : 1);

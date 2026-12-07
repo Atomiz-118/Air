@@ -22,6 +22,12 @@ export const ui = {
     $('roomCode').textContent = code || ''; $('codeBox').hidden = !code;
     this.show('waiting');
   },
+  ping(rtt, extra = '') {
+    const el = $('ping');
+    if (rtt == null) { el.hidden = true; return; }
+    el.hidden = false; el.textContent = `${Math.round(rtt)} ms${extra ? ' ' + extra : ''}`;
+    el.dataset.q = rtt < 80 ? 'good' : rtt < 150 ? 'ok' : 'bad';
+  },
   names(opp) { $('oppName').textContent = opp; },
   players(me, opp) { $('mePill').dataset.on = me ? '1' : '0'; $('oppPill').dataset.on = opp ? '1' : '0'; },
   banner(text) { const b = $('banner'); b.hidden = !text; b.textContent = text || ''; },

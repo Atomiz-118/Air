@@ -49,6 +49,8 @@ Add `localhost` to Firebase authorized domains (it is there by default).
 - **Cleanup**: a waiting room is deleted by `onDisconnect`; leaving a match deletes the room when the opponent is already gone.
   If both players crash mid-match, a tiny room node can remain. Delete old `rooms` children occasionally (or add a scheduled cleanup later).
 
+Timing adapts to the measured connection: round-trip time and jitter come from the game packets themselves (no extra traffic) and set the smoothing delay, the puck look-ahead and the correction lock every 0.5 s. Use `?adapt=0` to switch that off and use the fixed values from `js/config.js`. Firebase is forced onto WebSockets (no slow long-polling fallback); if your network blocks them, add `?ws=0`.
+
 Tuning lives in `js/config.js`. Known limits: the host's tab must stay in the foreground (browsers pause background tabs),
 and Realtime Database rules cannot rate-limit writes, so a determined cheater could still spam their own room.
 
@@ -65,6 +67,7 @@ Open two separate sessions (a normal window plus a private window, or two differ
 | Single goal | Score a goal: the counter goes up by exactly 1 on both screens, then a countdown. |
 | Disconnect | Close B's tab: A sees a banner, then wins by forfeit after 20 s. Reload B within 20 s and press Resume match. |
 | Offline | Browser dev tools > Network > Offline for 5 s, then back online: the banner clears and play continues. |
+| Ping | During an online match the pill at the top shows the live round-trip time (green under 80 ms, yellow under 150 ms, red above). Add `?debug=1` to also see jitter, smoothing delay and correction lock. |
 | Latency | Add URL params to either window: `?lag=150` (inbound delay ms), `?loss=5` (inbound packet loss %), `?rate=30` (send rate). |
 | Write volume | Firebase console > Realtime Database > Usage. Expect roughly 20 small writes per second per player while the puck moves, near zero while idle. |
 | Memory | Dev tools > Performance monitor while playing several rematches: heap and listener counts should stay flat. |
